@@ -33,7 +33,9 @@ type Recorded =
 
 // Records the reading of a reserved cinema and returns the result with the
 // alerts to send. A successful reading replaces the cinema's whole
-// showtimes, an outdated one erases them, and the other failures keep them.
+// showtimes, an outdated one erases them, and the other failures keep them. In
+// a source of posts, those showtimes are composed of all the posts read that
+// still cover today or a later day.
 export async function recordReading(body: unknown, { database, now }: Context): Promise<Response> {
   const parsed = RecordReadingRequest.safeParse(body);
   if (!parsed.success) {

@@ -274,7 +274,7 @@ Deno.test("o bloco video_identification incompleto, num filme sem TMDB ou fora d
         status: "ok",
         movies: [JSON.parse(JSON.stringify(entry))],
         sessions: [session("filme", `${day}T19:00`)],
-        ...(source === "instagram" ? { post: post() } : {}),
+        ...(source === "instagram" ? { post: post(at(day, "05:00")) } : {}),
       },
     });
     assertEquals(response.status, 400, name);
