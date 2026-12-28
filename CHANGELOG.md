@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.28.0](https://github.com/bubba-hq/jenny/compare/v0.27.0...v0.28.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ingestion:** a new post replaces only the days of its period, a reading is outdated only once no post read covers today or later, and a session outside the period of its post is refused. The post columns of `public.readings` move to `public.read_posts` and `public.reading_showtimes_posts`.
+
+### Bug Fixes
+
+* **ingestion:** compose showtimes from every post read ([85dfc23](https://github.com/bubba-hq/jenny/commit/85dfc2361a8c61e6b8d1a1982f9cd2bab5e5d2a4))
+
 ## [0.27.0](https://github.com/bubbacore/jenny/compare/v0.26.1...v0.27.0) (2026-11-04)
 
 
