@@ -19,9 +19,13 @@ const weeklyPost = {
   period: { first_day: "2026-10-29", last_day: "2026-11-04" },
 };
 
-Deno.test("o contrato aceita o post lido e a leitura sem post novo no site oficial e no Instagram", () => {
+Deno.test("o contrato aceita um post, vários posts e a leitura sem post novo no site oficial e no Instagram", () => {
   for (const source of ["official_site", "instagram"]) {
-    for (const extra of [{ post: weeklyPost }, { no_new_post: true }]) {
+    for (
+      const extra of [{ post: weeklyPost }, { no_new_post: true }, {
+        posts: [{ ...weeklyPost, movies: [], sessions: [] }],
+      }]
+    ) {
       const result = Reading.safeParse(readingOf(source, extra));
       assert(result.success, `${source} ${JSON.stringify(result.error?.issues)}`);
     }

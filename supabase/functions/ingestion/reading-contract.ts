@@ -224,6 +224,13 @@ const Post = z.strictObject({
   ),
 }).meta({ id: "Post" });
 
+const PostWithShowtimes = Post.extend({
+  movies: z.array(Movie).describe(
+    "Os filmes do post. As chaves valem só dentro dele, e outro post pode repeti-las.",
+  ),
+  sessions: z.array(Session).describe("As sessões do post, todas em dias do período dele."),
+}).meta({ id: "PostWithShowtimes" });
+
 const common = {
   cinema: slug,
   source: sourceType,
@@ -238,34 +245,43 @@ export const Reading = z.discriminatedUnion("status", [
     ...common,
     status: z.literal("ok"),
     post: Post.optional().describe(
-      "O post lido, numa leitura do site oficial ou do Instagram com post novo. A fonte do post " +
-        "é a da leitura.",
+      "O post lido, numa leitura do site oficial ou do Instagram com um só post novo, cujos " +
+        "filmes e sessões são os da leitura. A fonte do post é a da leitura.",
+    ),
+    posts: z.array(PostWithShowtimes).min(1).optional().describe(
+      "Os posts lidos, em qualquer ordem, numa leitura do site oficial ou do Instagram com um ou " +
+        "mais posts novos, cada um com os seus filmes e sessões. A leitura vai sem filmes nem " +
+        "sessões fora dos posts. Em cada dia, a ingestão usa só as sessões do post mais recente, " +
+        "pela data de publicação, cujo período cobre o dia, contando também os posts já lidos.",
     ),
     no_new_post: z.literal(true).optional().describe(
       "Indica, numa leitura do site oficial ou do Instagram, que não há post novo. A leitura " +
-        "vai sem filmes nem sessões, e a ingestão reaproveita a programação do último post lido.",
+        "vai sem filmes nem sessões, e a ingestão reaproveita a programação dos posts já lidos.",
     ),
   }),
   z.strictObject({ ...common, status: z.literal("error"), reason }),
   z.strictObject({ ...common, status: z.literal("incomplete"), reason }),
-]).superRefine(checkReferences).superRefine(checkPost).superRefine(checkVideoIdentifications).meta({
-  title: "Leitura",
-  description: "A programação completa de um cinema na janela, lida da fonte principal. " +
-    "Além do schema, a ingestão recusa: chaves de filme repetidas, sessões que citam um filme " +
-    "fora da leitura, sessões repetidas (mesmo filme, início, sala, idioma e formato, " +
-    "com a sessão sem formato contada como 2D; o mesmo filme é o mesmo filme do TMDB ou, num " +
-    "filme sem TMDB, o mesmo título na fonte normalizado, sem acentos, em minúsculas, com os " +
-    "espaços reduzidos a um e com ´, ` e ’ lidos como apóstrofo), " +
-    "marcadores de sala repetidos, ingressos na fonte repetidos na mesma sessão, datas inexistentes, " +
-    "um período do post com o último dia antes do primeiro e o título ou o ano do primeiro " +
-    "resultado da busca num filme cuja busca não trouxe resultado. " +
-    "Recusa também um filme sem TMDB sem without_tmdb ou com o filme proposto (tmdb, " +
-    "tmdb_title ou tmdb_year), e without_tmdb num filme com tmdb_id. " +
-    "Recusa também uma leitura ok do site oficial ou do Instagram sem o post nem no_new_post, " +
-    "ou com os dois, um post ou no_new_post numa leitura de outra fonte e uma leitura sem post " +
-    "novo com filmes ou sessões. " +
-    "Recusa também video_identification num filme sem TMDB ou numa leitura que não é do Instagram.",
-});
+]).superRefine(checkEveryReference).superRefine(checkPost).superRefine(checkVideoIdentifications)
+  .meta({
+    title: "Leitura",
+    description: "A programação completa de um cinema na janela, lida da fonte principal. " +
+      "Além do schema, a ingestão recusa: chaves de filme repetidas, sessões que citam um filme " +
+      "fora da leitura, sessões repetidas (mesmo filme, início, sala, idioma e formato, " +
+      "com a sessão sem formato contada como 2D; o mesmo filme é o mesmo filme do TMDB ou, num " +
+      "filme sem TMDB, o mesmo título na fonte normalizado, sem acentos, em minúsculas, com os " +
+      "espaços reduzidos a um e com ´, ` e ’ lidos como apóstrofo), " +
+      "marcadores de sala repetidos, ingressos na fonte repetidos na mesma sessão, datas inexistentes, " +
+      "um período do post com o último dia antes do primeiro e o título ou o ano do primeiro " +
+      "resultado da busca num filme cuja busca não trouxe resultado. " +
+      "Recusa também um filme sem TMDB sem without_tmdb ou com o filme proposto (tmdb, " +
+      "tmdb_title ou tmdb_year), e without_tmdb num filme com tmdb_id. " +
+      "Recusa também uma leitura ok do site oficial ou do Instagram sem post, posts nem " +
+      "no_new_post, ou com mais de um deles, qualquer um deles numa leitura de outra fonte, uma " +
+      "leitura com posts ou sem post novo que traga filmes ou sessões fora dos posts, o mesmo link " +
+      "em dois posts e uma sessão fora do período do seu post. " +
+      "As chaves de filme e as sessões repetidas são conferidas dentro de cada post. " +
+      "Recusa também video_identification num filme sem TMDB ou numa leitura que não é do Instagram.",
+  });
 
 export type Reading = z.infer<typeof Reading>;
 
@@ -359,13 +375,26 @@ type ReadingShape = {
   sessions: z.infer<typeof Session>[];
 };
 
-function checkReferences(reading: ReadingShape, context: z.RefinementCtx) {
+// Each post has its own movies and sessions, so a movie key counts only there.
+function checkEveryReference(
+  reading: ReadingShape & { posts?: ReadingShape[] },
+  context: z.RefinementCtx,
+) {
+  checkReferences(reading, context);
+  reading.posts?.forEach((post, index) => checkReferences(post, context, ["posts", index]));
+}
+
+function checkReferences(
+  reading: ReadingShape,
+  context: z.RefinementCtx,
+  at: (string | number)[] = [],
+) {
   const movies = new Map<string, number>();
   reading.movies.forEach((movie, index) => {
     if (movies.has(movie.key)) {
       context.addIssue({
         code: "custom",
-        path: ["movies", index, "key"],
+        path: [...at, "movies", index, "key"],
         message: `Chave repetida: a mesma do filme ${movies.get(movie.key)}.`,
       });
     } else {
@@ -379,7 +408,7 @@ function checkReferences(reading: ReadingShape, context: z.RefinementCtx) {
     if (movieIndex === undefined) {
       context.addIssue({
         code: "custom",
-        path: ["sessions", index, "movie_key"],
+        path: [...at, "sessions", index, "movie_key"],
         message: "Nenhum filme da leitura tem esta chave.",
       });
     } else {
@@ -394,7 +423,7 @@ function checkReferences(reading: ReadingShape, context: z.RefinementCtx) {
       if (sessions.has(identity)) {
         context.addIssue({
           code: "custom",
-          path: ["sessions", index],
+          path: [...at, "sessions", index],
           message: `Sessão repetida: mesmo filme, início, sala, idioma e formato da sessão ${
             sessions.get(identity)
           }.`,
@@ -407,14 +436,14 @@ function checkReferences(reading: ReadingShape, context: z.RefinementCtx) {
     repeated(session.tags).forEach((tagIndex) =>
       context.addIssue({
         code: "custom",
-        path: ["sessions", index, "tags", tagIndex],
+        path: [...at, "sessions", index, "tags", tagIndex],
         message: "Marcador de sala repetido.",
       })
     );
     repeated(session.prices.map((price) => price.source_ticket)).forEach((priceIndex) =>
       context.addIssue({
         code: "custom",
-        path: ["sessions", index, "prices", priceIndex, "source_ticket"],
+        path: [...at, "sessions", index, "prices", priceIndex, "source_ticket"],
         message: "Ingresso na fonte repetido na mesma sessão.",
       })
     );
@@ -425,22 +454,26 @@ type PostShape = ReadingShape & {
   status: string;
   source: string;
   post?: z.infer<typeof Post>;
+  posts?: z.infer<typeof PostWithShowtimes>[];
   no_new_post?: true;
 };
 
 // Every successful reading of a source of posts, the official site or
-// Instagram, reads a post or says there is no new post, and only it does.
+// Instagram, reads one or more posts or says there is no new post, and only it
+// does.
 function checkPost(reading: PostShape, context: z.RefinementCtx) {
   if (reading.status !== "ok") return;
 
-  const { post, no_new_post } = reading;
+  const { post, posts, no_new_post } = reading;
   if (!postSourceTypes.has(reading.source)) {
-    if (post) {
-      context.addIssue({
-        code: "custom",
-        path: ["post"],
-        message: "Só uma leitura do site oficial ou do Instagram traz um post.",
-      });
+    for (const field of ["post", "posts"] as const) {
+      if (reading[field]) {
+        context.addIssue({
+          code: "custom",
+          path: [field],
+          message: "Só uma leitura do site oficial ou do Instagram traz um post.",
+        });
+      }
     }
     if (no_new_post) {
       context.addIssue({
@@ -452,7 +485,7 @@ function checkPost(reading: PostShape, context: z.RefinementCtx) {
     return;
   }
 
-  if (!post && !no_new_post) {
+  if (!post && !posts && !no_new_post) {
     context.addIssue({
       code: "custom",
       path: ["post"],
@@ -461,46 +494,101 @@ function checkPost(reading: PostShape, context: z.RefinementCtx) {
         "há post novo.",
     });
   }
-  if (post && no_new_post) {
+  if (post && posts) {
+    context.addIssue({
+      code: "custom",
+      path: ["posts"],
+      message: "Uma leitura traz um só post em post ou um ou mais em posts, e não os dois.",
+    });
+  }
+  if ((post || posts) && no_new_post) {
     context.addIssue({
       code: "custom",
       path: ["no_new_post"],
       message: "Uma leitura com o post lido não indica que não há post novo.",
     });
   }
-  if (no_new_post && reading.movies.length > 0) {
+  if ((posts || no_new_post) && reading.movies.length > 0) {
     context.addIssue({
       code: "custom",
       path: ["movies"],
-      message: "Uma leitura sem post novo vai sem filmes.",
+      message: no_new_post
+        ? "Uma leitura sem post novo vai sem filmes."
+        : "Numa leitura com posts, os filmes vão dentro de cada post.",
     });
   }
-  if (no_new_post && reading.sessions.length > 0) {
+  if ((posts || no_new_post) && reading.sessions.length > 0) {
     context.addIssue({
       code: "custom",
       path: ["sessions"],
-      message: "Uma leitura sem post novo vai sem sessões.",
+      message: no_new_post
+        ? "Uma leitura sem post novo vai sem sessões."
+        : "Numa leitura com posts, as sessões vão dentro de cada post.",
     });
   }
+
+  if (post) checkSessionDays(post.period, reading.sessions, context, []);
+  repeated(posts?.map((listed) => listed.url) ?? []).forEach((index) =>
+    context.addIssue({
+      code: "custom",
+      path: ["posts", index, "url"],
+      message: "Post repetido: o link é o mesmo de outro post da leitura.",
+    })
+  );
+  posts?.forEach((listed, index) =>
+    checkSessionDays(listed.period, listed.sessions, context, ["posts", index])
+  );
+}
+
+// The showtimes of a day come from a post that covers it, so a session outside
+// the period of its post would never be shown.
+function checkSessionDays(
+  period: z.infer<typeof PostPeriod>,
+  sessions: z.infer<typeof Session>[],
+  context: z.RefinementCtx,
+  at: (string | number)[],
+) {
+  // A period that ends before it starts has its own issue.
+  if (period.last_day < period.first_day) return;
+
+  sessions.forEach((session, index) => {
+    const day = session.starts_at.slice(0, 10);
+    if (day < period.first_day || day > period.last_day) {
+      context.addIssue({
+        code: "custom",
+        path: [...at, "sessions", index, "starts_at"],
+        message: "A sessão está fora do período do post.",
+      });
+    }
+  });
 }
 
 // The movie video is read only in an Instagram profile, so only an Instagram
 // reading identifies a movie by it.
 function checkVideoIdentifications(
-  reading: ReadingShape & { source: string },
+  reading: ReadingShape & { source: string; posts?: ReadingShape[] },
   context: z.RefinementCtx,
 ) {
   if (reading.source === "instagram") return;
 
-  reading.movies.forEach((movie, index) => {
-    if (movie.video_identification !== undefined) {
-      context.addIssue({
-        code: "custom",
-        path: ["movies", index, "video_identification"],
-        message: "Só uma leitura do Instagram identifica um filme pelo vídeo do filme.",
-      });
-    }
-  });
+  const lists: [(string | number)[], ReadingShape["movies"]][] = [
+    [[], reading.movies],
+    ...(reading.posts ?? []).map((post, index): [(string | number)[], ReadingShape["movies"]] => [
+      ["posts", index],
+      post.movies,
+    ]),
+  ];
+  for (const [at, movies] of lists) {
+    movies.forEach((movie, index) => {
+      if (movie.video_identification !== undefined) {
+        context.addIssue({
+          code: "custom",
+          path: [...at, "movies", index, "video_identification"],
+          message: "Só uma leitura do Instagram identifica um filme pelo vídeo do filme.",
+        });
+      }
+    });
+  }
 }
 
 // The indexes of the values already seen earlier in the list.

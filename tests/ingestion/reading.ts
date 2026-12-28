@@ -14,9 +14,10 @@ export const RELEASE = "v0.1.0";
 const runBlock = Math.floor(Math.random() * 1_000);
 let weeksTaken = 0;
 
-// The Monday of a week no other test of this run uses.
+// The Monday of a week no other test of this run uses, with a week of its own
+// after it, so the posts of a test cover no day of the next one.
 export function newWeek(): string {
-  return addDays("2027-01-04", 7 * (runBlock * 100 + weeksTaken++));
+  return addDays("2027-01-04", 14 * (runBlock * 100 + weeksTaken++));
 }
 
 // The catalog is shared by every run, so each run draws its own TMDB ids, far
@@ -72,13 +73,15 @@ export function session(movieKey: string, startsAt: string, extra: Record<string
 }
 
 // A post of its own, with a link no other run uses. Unless the test gives the
-// post period, it starts on the day of publication and does not end within
-// the weeks of the tests.
+// post period, it covers the ten days from the publication.
 let postsTaken = 0;
 
 export function post(
   publishedAt = "2026-10-01T10:00:00-03:00",
-  period = { first_day: publishedAt.slice(0, 10), last_day: "9999-12-31" },
+  period = {
+    first_day: publishedAt.slice(0, 10),
+    last_day: addDays(publishedAt.slice(0, 10), 9),
+  },
 ) {
   return {
     url: `https://www.instagram.com/p/programacao-${runBlock}-${postsTaken++}/`,
@@ -94,9 +97,18 @@ export function period(firstDay: string, lastDay: string) {
 
 const POST_SOURCES = ["official_site", "instagram"];
 
+function postOfSessions(sessions: unknown[]) {
+  const days = (sessions as { starts_at?: string }[])
+    .flatMap(({ starts_at }) => typeof starts_at === "string" ? [starts_at.slice(0, 10)] : [])
+    .sort();
+  return days.length === 0
+    ? post()
+    : post(at(addDays(days[0], -1), "10:00"), period(days[0], days[days.length - 1]));
+}
+
 // A successful reading of a source of posts, the official site or Instagram,
-// reads a post, which is a new one unless the test brings its own post or says
-// there is no new post.
+// reads a post, which is a new one unless the test brings its own posts or
+// says there is no new post. The new one covers the days of the sessions.
 export function reading(
   cinema: string,
   source: string,
@@ -105,14 +117,14 @@ export function reading(
   extra: Record<string, unknown> = {},
 ) {
   const readsPost = POST_SOURCES.includes(source) && (extra.status ?? "ok") === "ok" &&
-    !("post" in extra) && !("no_new_post" in extra);
+    !("post" in extra) && !("posts" in extra) && !("no_new_post" in extra);
   return {
     cinema,
     source,
     status: "ok",
     movies,
     sessions,
-    ...(readsPost ? { post: post() } : {}),
+    ...(readsPost ? { post: postOfSessions(sessions) } : {}),
     ...extra,
   };
 }
